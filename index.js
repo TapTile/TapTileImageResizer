@@ -8,14 +8,18 @@ const s3 = new S3Client({ region: "us-east-2" });
 
 export const handler = async (event) => {
   const bucket = "taptiles-media";
-  const key = decodeURIComponent(event.queryStringParameters.key);
+  const tileId = event.queryStringParameters.tileId;
+  const fileId = event.queryStringParameters.fileId;
   const format = event.queryStringParameters.format;
-  if (!format) {
+
+  if (!tileId || !fileId || !format) {
     return {
       statusCode: 400,
-      body: "Missing required parameter: format"
+      body: "Missing required parameters: tileId, fileId, or format"
     };
   }
+
+  const key = `uploads/${tileId}/${fileId}`;
 
   if (!["jpeg", "png", "webp"].includes(format)) {
     return {
@@ -24,15 +28,6 @@ export const handler = async (event) => {
     };
   }
 
-  if (!key) {
-    return {
-      statusCode: 400,
-      body: "Missing required parameter: key"
-    };
-  }
-
-
-  console.log(`Processing image: ${key} with format: ${format}`);
   const width = parseInt(event.queryStringParameters.width || "800", 10);
   const height = event.queryStringParameters.height
     ? parseInt(event.queryStringParameters.height, 10)
@@ -65,9 +60,13 @@ export const handler = async (event) => {
     .toFormat(format)
     .toBuffer();
 
-  const sizeSuffix = height ? `${width}x${height}` : `${width}`;
+  const widthSuffix = width ? `w${width}` : "";
+  const heightSuffix = height ? `h${height}` : "";
+  const sizeSuffix = `${widthSuffix}${heightSuffix}`;
   const fitSuffix = fit ? `_${fit}` : "";
   const outputKey = key.replace(/\.[^/.]+$/, "") + `_${sizeSuffix}${fitSuffix}.${format}`;
+
+  console.log(`Transformed image will be saved as: ${outputKey}`);
   await s3.send(new PutObjectCommand({
     Bucket: bucket,
     Key: outputKey,
