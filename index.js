@@ -1,28 +1,35 @@
 import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { SecretsManagerClient, GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
 import sharp from "sharp";
-import { Readable } from "stream";
 
 // Configure S3
 const s3 = new S3Client({ region: "us-east-2" });
+
+const secretsClient = new SecretsManagerClient({ region: "us-east-2" });
+
+const getCloudFrontKeyPair = async () => {
+  const secretName = "prod/cloudfront/privateKey";
+  const command = new GetSecretValueCommand({ SecretId: secretName });
+  const response = await secretsClient.send(command);
+  const secret = JSON.parse(response.SecretString);
+  return {
+    keyPairId: secret.keyPairId,
+    privateKey: secret.privateKey
+  };
+};
 
 const checkIfOptimizedExists = async (bucket, key) => {
   try {
     const command = new HeadObjectCommand({ Bucket: bucket, Key: key });
     await s3.send(command);
-    const signedUrl = await getSignedUrl(s3, new GetObjectCommand({
-      Bucket: bucket,
-      Key: key
-    }), { expiresIn: 3600 });
-
     console.log(`Optimized file exists: ${key}`);
-    return signedUrl;
+    return true;
   } catch (err) {
-    console.error(`Error checking optimized file existence for key ${key}:`, err);
-    if (err.name !== "NotFound" && err.$metadata?.httpStatusCode !== 404) {
-      console.error("Error checking optimized file existence:", err);
+    if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404) {
+      return false;
     }
-    return null;
+    console.error("Error checking optimized file existence:", err);
+    throw err;
   }
 };
 
@@ -60,54 +67,52 @@ export const handler = async (event) => {
   const fitSuffix = fit ? `_${fit}` : "";
   const outputKey = key.replace(/\.[^/.]+$/, "") + `_${sizeSuffix}${fitSuffix}.${format}`;
 
-  const existingUrl = await checkIfOptimizedExists(bucket, outputKey);
-  if (existingUrl) {
-    return {
-      statusCode: 302,
-      headers: {
-        Location: existingUrl
-      }
+  const exists = await checkIfOptimizedExists(bucket, outputKey);
+  if (!exists) {
+    const inputCommand = new GetObjectCommand({ Bucket: bucket, Key: key });
+    const s3Response = await s3.send(inputCommand);
+    if (!s3Response || !s3Response.Body) {
+      return {
+        statusCode: 404,
+        body: "File not found in S3 (no body)"
+      };
+    }
+
+    const streamToBuffer = async (stream) => {
+      return new Promise((resolve, reject) => {
+        const chunks = [];
+        stream.on("data", (chunk) => chunks.push(chunk));
+        stream.on("end", () => resolve(Buffer.concat(chunks)));
+        stream.on("error", reject);
+      });
     };
+
+    const imageBuffer = await streamToBuffer(s3Response.Body);
+
+    const transformedBuffer = await sharp(imageBuffer)
+      .resize({ width, ...(height ? { height } : {}), ...(fit ? { fit } : {}) })
+      .toFormat(format)
+      .toBuffer();
+
+    console.log(`Transformed image will be saved as: ${outputKey}`);
+    await s3.send(new PutObjectCommand({
+      Bucket: bucket,
+      Key: outputKey,
+      Body: transformedBuffer,
+      ContentType: `image/${format}`
+    }));
   }
 
-  const inputCommand = new GetObjectCommand({ Bucket: bucket, Key: key });
+  const { getSignedUrl: getCloudFrontSignedUrl } = await import("@aws-sdk/cloudfront-signer");
 
-  const s3Response = await s3.send(inputCommand);
-  if (!s3Response || !s3Response.Body) {
-    return {
-      statusCode: 404,
-      body: "File not found in S3 (no body)"
-    };
-  }
+  const { keyPairId, privateKey } = await getCloudFrontKeyPair();
 
-  const streamToBuffer = async (stream) => {
-    return new Promise((resolve, reject) => {
-      const chunks = [];
-      stream.on("data", (chunk) => chunks.push(chunk));
-      stream.on("end", () => resolve(Buffer.concat(chunks)));
-      stream.on("error", reject);
-    });
-  };
-
-  const imageBuffer = await streamToBuffer(s3Response.Body);
-
-  const transformedBuffer = await sharp(imageBuffer)
-    .resize({ width, ...(height ? { height } : {}), ...(fit ? { fit } : {}) })
-    .toFormat(format)
-    .toBuffer();
-
-  console.log(`Transformed image will be saved as: ${outputKey}`);
-  await s3.send(new PutObjectCommand({
-    Bucket: bucket,
-    Key: outputKey,
-    Body: transformedBuffer,
-    ContentType: `image/${format}`
-  }));
-
-  const signedUrl = await getSignedUrl(s3, new GetObjectCommand({
-    Bucket: bucket,
-    Key: outputKey
-  }), { expiresIn: 3600 });
+  const signedUrl = getCloudFrontSignedUrl({
+    url: `https://secure-cdn.usetaptile.com/${outputKey}`,
+    dateLessThan: new Date(Date.now() + 3600 * 1000),
+    keyPairId,
+    privateKey
+  });
 
   return {
     statusCode: 302,
