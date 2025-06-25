@@ -1,10 +1,30 @@
-import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import sharp from "sharp";
 import { Readable } from "stream";
 
 // Configure S3
 const s3 = new S3Client({ region: "us-east-2" });
+
+const checkIfOptimizedExists = async (bucket, key) => {
+  try {
+    const command = new HeadObjectCommand({ Bucket: bucket, Key: key });
+    await s3.send(command);
+    const signedUrl = await getSignedUrl(s3, new GetObjectCommand({
+      Bucket: bucket,
+      Key: key
+    }), { expiresIn: 3600 });
+
+    console.log(`Optimized file exists: ${key}`);
+    return signedUrl;
+  } catch (err) {
+    console.error(`Error checking optimized file existence for key ${key}:`, err);
+    if (err.name !== "NotFound" && err.$metadata?.httpStatusCode !== 404) {
+      console.error("Error checking optimized file existence:", err);
+    }
+    return null;
+  }
+};
 
 export const handler = async (event) => {
   const bucket = "taptiles-media";
@@ -34,6 +54,22 @@ export const handler = async (event) => {
     : undefined;
   const fit = event.queryStringParameters.fit;
 
+  const widthSuffix = width ? `w${width}` : "";
+  const heightSuffix = height ? `h${height}` : "";
+  const sizeSuffix = `${widthSuffix}${heightSuffix}`;
+  const fitSuffix = fit ? `_${fit}` : "";
+  const outputKey = key.replace(/\.[^/.]+$/, "") + `_${sizeSuffix}${fitSuffix}.${format}`;
+
+  const existingUrl = await checkIfOptimizedExists(bucket, outputKey);
+  if (existingUrl) {
+    return {
+      statusCode: 302,
+      headers: {
+        Location: existingUrl
+      }
+    };
+  }
+
   const inputCommand = new GetObjectCommand({ Bucket: bucket, Key: key });
 
   const s3Response = await s3.send(inputCommand);
@@ -59,12 +95,6 @@ export const handler = async (event) => {
     .resize({ width, ...(height ? { height } : {}), ...(fit ? { fit } : {}) })
     .toFormat(format)
     .toBuffer();
-
-  const widthSuffix = width ? `w${width}` : "";
-  const heightSuffix = height ? `h${height}` : "";
-  const sizeSuffix = `${widthSuffix}${heightSuffix}`;
-  const fitSuffix = fit ? `_${fit}` : "";
-  const outputKey = key.replace(/\.[^/.]+$/, "") + `_${sizeSuffix}${fitSuffix}.${format}`;
 
   console.log(`Transformed image will be saved as: ${outputKey}`);
   await s3.send(new PutObjectCommand({
