@@ -14,7 +14,7 @@ const getCloudFrontKeyPair = async () => {
   const secret = JSON.parse(response.SecretString);
   return {
     keyPairId: secret.keyPairId,
-    privateKey: secret.privateKey
+    privateKey: Buffer.from(secret.privateKey, 'base64').toString('utf-8')
   };
 };
 
