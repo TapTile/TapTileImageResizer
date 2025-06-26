@@ -39,5 +39,6 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 
 writeFileSync('private_key.pem', privateKey);
 writeFileSync('public_key.pem', publicKey);
+writeFileSync('private_key_base64.txt', Buffer.from(privateKey).toString('base64'));
 
-console.log('Keys saved as private_key.pem and public_key.pem');
+console.log('Keys saved as private_key.pem, public_key.pem and private_key_base64.txt');

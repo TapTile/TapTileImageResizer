@@ -2,10 +2,13 @@ import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from 
 import { SecretsManagerClient, GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
 import sharp from "sharp";
 
-// Configure S3
-const s3 = new S3Client({ region: "us-east-2" });
+const bucket = "taptiles-media";
+const region = "us-east-2";
+const cloudfrontDomain = "https://secure-cdn.usetaptile.com";
+const supportedFormats = ["jpeg", "png", "webp"];
 
-const secretsClient = new SecretsManagerClient({ region: "us-east-2" });
+const s3 = new S3Client({ region });
+const secretsClient = new SecretsManagerClient({ region });
 
 const getCloudFrontKeyPair = async () => {
   const secretName = "prod/cloudfront/privateKey";
@@ -34,7 +37,6 @@ const checkIfOptimizedExists = async (bucket, key) => {
 };
 
 export const handler = async (event) => {
-  const bucket = "taptiles-media";
   const tileId = event.queryStringParameters.tileId;
   const fileId = event.queryStringParameters.fileId;
   const format = event.queryStringParameters.format;
@@ -48,7 +50,7 @@ export const handler = async (event) => {
 
   const key = `uploads/${tileId}/${fileId}`;
 
-  if (!["jpeg", "png", "webp"].includes(format)) {
+  if (!supportedFormats.includes(format)) {
     return {
       statusCode: 400,
       body: "Unsupported format. Supported formats are: jpeg, png, webp."
@@ -108,7 +110,7 @@ export const handler = async (event) => {
   const { keyPairId, privateKey } = await getCloudFrontKeyPair();
 
   const signedUrl = getCloudFrontSignedUrl({
-    url: `https://secure-cdn.usetaptile.com/${outputKey}`,
+    url: `${cloudfrontDomain}/${outputKey}`,
     dateLessThan: new Date(Date.now() + 3600 * 1000),
     keyPairId,
     privateKey
