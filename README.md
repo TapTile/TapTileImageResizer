@@ -61,7 +61,7 @@ GET /convert?tileId=abc123&fileId=xyz456&width=640&format=webp&fit=cover
 ## ✅ Example
 
 ```
-https://cdn.example.com/convert?tileId=abc123&fileId=xyz456&width=720&format=heic
+https://secure-cdn.usetaptile.com/optimize?tileId=abc123&fileId=xyz456&width=720&format=heic
 ```
 
 ## 📝 Notes

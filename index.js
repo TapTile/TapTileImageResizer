@@ -2,24 +2,11 @@ import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from 
 import { SecretsManagerClient, GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
 import sharp from "sharp";
 
-const bucket = "taptiles-media";
+const bucket = "public-images-taptile";
 const region = "us-east-2";
-const cloudfrontDomain = "https://secure-cdn.usetaptile.com";
 const supportedFormats = ["jpeg", "png", "webp"];
 
 const s3 = new S3Client({ region });
-const secretsClient = new SecretsManagerClient({ region });
-
-const getCloudFrontKeyPair = async () => {
-  const secretName = "prod/cloudfront/privateKey";
-  const command = new GetSecretValueCommand({ SecretId: secretName });
-  const response = await secretsClient.send(command);
-  const secret = JSON.parse(response.SecretString);
-  return {
-    keyPairId: secret.keyPairId,
-    privateKey: Buffer.from(secret.privateKey, 'base64').toString('utf-8')
-  };
-};
 
 const checkIfOptimizedExists = async (bucket, key) => {
   try {
@@ -37,6 +24,7 @@ const checkIfOptimizedExists = async (bucket, key) => {
 };
 
 export const handler = async (event) => {
+  // tileId is the unique identifier for the tile (string tileHashId)
   const tileId = event.queryStringParameters.tileId;
   const fileId = event.queryStringParameters.fileId;
   const format = event.queryStringParameters.format;
@@ -48,7 +36,7 @@ export const handler = async (event) => {
     };
   }
 
-  const key = `uploads/${tileId}/${fileId}`;
+  const key = `t/${tileId}/${fileId}`;
 
   if (!supportedFormats.includes(format)) {
     return {
@@ -93,7 +81,7 @@ export const handler = async (event) => {
 
     const transformedBuffer = await sharp(imageBuffer)
       .resize({ width, ...(height ? { height } : {}), ...(fit ? { fit } : {}) })
-      .toFormat(format)
+      .toFormat(format, format === "jpeg" ? { progressive: true } : {})
       .toBuffer();
 
     console.log(`Transformed image will be saved as: ${outputKey}`);
@@ -103,24 +91,14 @@ export const handler = async (event) => {
       Body: transformedBuffer,
       ContentType: `image/${format}`
     }));
+
+    return {
+      statusCode: 200
+    };
   }
 
-  const { getSignedUrl: getCloudFrontSignedUrl } = await import("@aws-sdk/cloudfront-signer");
-
-  const { keyPairId, privateKey } = await getCloudFrontKeyPair();
-
-  const signedUrl = getCloudFrontSignedUrl({
-    url: `${cloudfrontDomain}/${outputKey}`,
-    dateLessThan: new Date(Date.now() + 3600 * 1000),
-    keyPairId,
-    privateKey
-  });
-
   return {
-    statusCode: 302,
-    headers: {
-      Location: signedUrl
-    }
+    statusCode: 304
   };
 
 };
